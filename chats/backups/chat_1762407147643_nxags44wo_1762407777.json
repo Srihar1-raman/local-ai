@@ -1,0 +1,20 @@
+{
+  "id": "chat_1762407147643_nxags44wo",
+  "title": "What are you capable of?",
+  "createdAt": "2025-11-06T05:32:27.643Z",
+  "updatedAt": "2025-11-06T05:42:29.598Z",
+  "messageCount": 0,
+  "lastMessage": "",
+  "messages": [
+    {
+      "role": "user",
+      "content": "What are you capable of?",
+      "timestamp": "2025-11-06T05:42:17.775Z"
+    },
+    {
+      "role": "assistant",
+      "content": "I am capable of providing information and answering questions to the best of my ability. My goal is to assist you in any way I can within the constraints of the system message. Please feel free to ask me anything!",
+      "timestamp": "2025-11-06T05:42:29.598Z"
+    }
+  ]
+}

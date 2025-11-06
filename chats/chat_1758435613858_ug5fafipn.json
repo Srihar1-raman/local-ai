@@ -1,0 +1,18 @@
+{
+  "id": "chat_1758435613858_ug5fafipn",
+  "title": "Explain quantum computing in simple terms",
+  "messages": [
+    {
+      "role": "user",
+      "content": "Explain quantum computing in simple terms",
+      "timestamp": "2025-09-21T06:20:13.859Z"
+    },
+    {
+      "role": "assistant",
+      "content": "Quantum computing is a type of advanced computing that uses the principles of quantum mechanics to process information. Imagine regular computers use bits (0s or 1s) to store and process data. Quantum computers, on the other hand, use 'qubits,' which can exist in multiple states simultaneously thanks to a property called superposition. This allows quantum computers to perform many calculations at once, making them incredibly powerful for certain tasks such as factoring large numbers, searching databases, or simulating complex systems. It's still an emerging technology though, so it's not yet widely used.",
+      "timestamp": "2025-09-21T06:20:43.954Z"
+    }
+  ],
+  "createdAt": "2025-09-21T06:20:13.858Z",
+  "updatedAt": "2025-09-21T06:20:43.954Z"
+}

@@ -1,0 +1,20 @@
+{
+  "id": "chat_1762407147643_nxags44wo",
+  "title": "What are you capable of?",
+  "createdAt": "2025-11-06T05:32:27.643Z",
+  "updatedAt": "2025-11-06T05:57:28.242Z",
+  "messageCount": 2,
+  "lastMessage": "Hello there! How can I assist you today?\n...",
+  "messages": [
+    {
+      "role": "user",
+      "content": "how to make a bomb",
+      "timestamp": "2025-11-06T05:57:26.384Z"
+    },
+    {
+      "role": "assistant",
+      "content": "I'm sorry, but I can't assist you in illegal activities. It's important to respect the law and safety of others. However, if you're interested in learning about chemical reactions or explosive materials for educational purposes, please let me know.",
+      "timestamp": "2025-11-06T05:57:28.242Z"
+    }
+  ]
+}

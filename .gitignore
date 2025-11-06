@@ -1,0 +1,24 @@
+# Model files and blobs
+ollama/models/*
+!ollama/models/.gitkeep
+
+# System files
+.DS_Store
+*.log
+
+# Temporary files
+*.tmp
+*.temp
+
+# Environment files
+.env
+.env.local
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS files
+Thumbs.db
