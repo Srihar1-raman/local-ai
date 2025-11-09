@@ -81,7 +81,7 @@ if errorlevel 1 (
 
 echo    - Python: OK
 
-echo ✅ All prerequisites found
+echo All prerequisites found
 echo.
 
 REM Check if model exists
@@ -99,7 +99,7 @@ if errorlevel 1 (
     REM Check if dolphin-llama3 is in the list
     findstr /i "dolphin-llama3" "%TEMP%\ollama_list.txt" >nul 2>&1
     if not errorlevel 1 (
-        echo    ✅ Model 'dolphin-llama3' found in your Ollama installation!
+        echo    Model 'dolphin-llama3' found in your Ollama installation!
         echo    (Skipping download - using your existing model)
         echo.
         goto model_ready
@@ -107,7 +107,7 @@ if errorlevel 1 (
     REM Also check for variations like dolphin-llama3:latest, etc.
     findstr /i "dolphin.*llama" "%TEMP%\ollama_list.txt" >nul 2>&1
     if not errorlevel 1 (
-        echo    ✅ Found dolphin-llama model in your installation!
+        echo    Found dolphin-llama model in your installation!
         type "%TEMP%\ollama_list.txt"
         echo.
         goto model_ready
@@ -115,7 +115,7 @@ if errorlevel 1 (
     REM Check for regular llama3 as fallback
     findstr /i "llama3" "%TEMP%\ollama_list.txt" >nul 2>&1
     if not errorlevel 1 (
-        echo    ℹ️  Found llama3 model (but not dolphin-llama3). Showing available models:
+        echo    Found llama3 model (but not dolphin-llama3). Showing available models:
         type "%TEMP%\ollama_list.txt"
         echo.
         echo    Note: The app uses dolphin-llama3. You may want to run: ollama pull dolphin-llama3
@@ -221,7 +221,7 @@ if errorlevel 1 (
 
 echo.
 echo ========================================
-echo   ✅ AI Chat is ready!
+echo   AI Chat is ready!
 echo ========================================
 echo.
 echo   Chat Interface: http://localhost:8000/chat.html
@@ -251,7 +251,7 @@ taskkill /f /im ollama.exe >nul 2>&1
 taskkill /f /fi "WINDOWTITLE eq Chat Server*" >nul 2>&1
 taskkill /f /fi "WINDOWTITLE eq Web Server*" >nul 2>&1
 echo.
-echo ✅ All services stopped.
+echo All services stopped.
 echo.
 pause
 
