@@ -35,12 +35,28 @@ echo.
 REM Check if Ollama is available
 where ollama >nul 2>&1
 if errorlevel 1 (
-    echo ERROR: Ollama is not installed or not in PATH!
+    echo Ollama not found. Downloading installer...
     echo.
-    echo Please install Ollama from: https://ollama.com/download
+    
+    REM Download Ollama installer
+    set "OLLAMA_URL=https://ollama.com/download/OllamaSetup.exe"
+    set "OLLAMA_INSTALLER=%TEMP%\OllamaSetup.exe"
+    
+    powershell -Command "Invoke-WebRequest -Uri '%OLLAMA_URL%' -OutFile '%OLLAMA_INSTALLER%'"
+    if errorlevel 1 (
+        echo ERROR: Failed to download Ollama installer!
+        echo.
+        echo Please download manually from: https://ollama.com/download
+        echo.
+        pause
+        exit /b 1
+    )
+    
+    echo Ollama installer downloaded to: %OLLAMA_INSTALLER%
     echo.
-    echo After installing, close this window and try again.
+    echo Please run the installer and then close this window and try again.
     echo.
+    start "" "%OLLAMA_INSTALLER%"
     pause
     exit /b 1
 )
@@ -60,10 +76,29 @@ echo    - Ollama: OK
 REM Check if Node.js is available
 where node >nul 2>&1
 if errorlevel 1 (
-    echo ERROR: Node.js is not installed or not in PATH!
+    echo Node.js not found. Downloading installer...
     echo.
-    echo Please install Node.js from: https://nodejs.org/
+    
+    REM Download Node.js installer (LTS version)
+    set "NODE_URL=https://nodejs.org/dist/v20.11.0/node-v20.11.0-x64.msi"
+    set "NODE_INSTALLER=%TEMP%\nodejs-installer.msi"
+    
+    powershell -Command "Invoke-WebRequest -Uri '%NODE_URL%' -OutFile '%NODE_INSTALLER%'"
+    if errorlevel 1 (
+        echo ERROR: Failed to download Node.js installer!
+        echo.
+        echo Please download manually from: https://nodejs.org/
+        echo.
+        pause
+        exit /b 1
+    )
+    
+    echo Node.js installer downloaded to: %NODE_INSTALLER%
     echo.
+    echo Please run the installer and then close this window and try again.
+    echo Make sure to check "Add to PATH" during installation!
+    echo.
+    start "" msiexec /i "%NODE_INSTALLER%"
     pause
     exit /b 1
 )
@@ -206,7 +241,19 @@ if errorlevel 1 (
 )
 
 REM Wait a moment for chat server to start
+echo Waiting for chat server to start...
 timeout /t 3 /nobreak >nul
+
+REM Verify chat server is running
+powershell -Command "try { $response = Invoke-WebRequest -Uri 'http://localhost:3000/api/health' -Method Get -UseBasicParsing -TimeoutSec 5; exit 0 } catch { exit 1 }" >nul 2>&1
+if errorlevel 1 (
+    echo WARNING: Chat server may not be running properly!
+    echo Check the Chat Server window for errors.
+    echo You can manually start it with: node chat-server.js
+    echo.
+) else (
+    echo Chat server is running on port 3000
+)
 
 REM Start web server
 start "Web Server" /min npm run web-server

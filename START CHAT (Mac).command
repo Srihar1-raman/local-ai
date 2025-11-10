@@ -28,16 +28,40 @@ command_exists() {
 # Check prerequisites
 echo -e "${YELLOW}Checking prerequisites...${NC}"
 
+# Check and install Ollama if missing
 if ! command_exists ollama; then
-    echo -e "${RED}ERROR: Ollama is not installed. Please install it first:${NC}"
-    echo "   brew install ollama"
-    exit 1
+    echo -e "${YELLOW}Ollama not found. Installing Ollama...${NC}"
+    if command_exists brew; then
+        brew install ollama
+        if [ $? -ne 0 ]; then
+            echo -e "${RED}Failed to install Ollama via Homebrew.${NC}"
+            echo -e "${YELLOW}Please install manually from: https://ollama.com/download${NC}"
+            exit 1
+        fi
+    else
+        echo -e "${RED}Homebrew not found. Please install Ollama manually:${NC}"
+        echo "   Visit: https://ollama.com/download"
+        exit 1
+    fi
 fi
 
+# Check and install Node.js if missing
 if ! command_exists node; then
-    echo -e "${RED}ERROR: Node.js is not installed. Please install it first:${NC}"
-    echo "   brew install node"
-    exit 1
+    echo -e "${YELLOW}Node.js not found. Installing Node.js...${NC}"
+    if command_exists brew; then
+        brew install node
+        if [ $? -ne 0 ]; then
+            echo -e "${RED}Failed to install Node.js via Homebrew.${NC}"
+            echo -e "${YELLOW}Please install manually from: https://nodejs.org/${NC}"
+            exit 1
+        fi
+        # Reload shell to get node in PATH
+        export PATH="/usr/local/bin:$PATH"
+    else
+        echo -e "${RED}Homebrew not found. Please install Node.js manually:${NC}"
+        echo "   Visit: https://nodejs.org/"
+        exit 1
+    fi
 fi
 
 echo -e "${GREEN}All prerequisites found${NC}"
@@ -84,9 +108,18 @@ fi
 node chat-server.js &
 CHAT_SERVER_PID=$!
 
-# Wait for chat server to start
-sleep 2
-echo -e "${GREEN}Chat server running on port 3000${NC}"
+# Wait for chat server to start and verify it's running
+echo "Waiting for chat server to start..."
+sleep 3
+
+# Verify chat server is running
+if curl -s http://localhost:3000/api/health > /dev/null 2>&1; then
+    echo -e "${GREEN}Chat server running on port 3000${NC}"
+else
+    echo -e "${RED}WARNING: Chat server may not be running properly${NC}"
+    echo -e "${YELLOW}Check the output above for errors${NC}"
+    echo -e "${YELLOW}You can manually start it with: node chat-server.js${NC}"
+fi
 
 # Start web server
 echo -e "${YELLOW}Starting web server...${NC}"

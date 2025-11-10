@@ -768,7 +768,14 @@
         // Initialize app
         window.onload = async function() {
             await checkConnection();
-            await checkChatServerHealth();
+            const serverHealthy = await checkChatServerHealth();
+            if (!serverHealthy) {
+                console.error('Chat server is not accessible. Chat history will not be saved.');
+                // Don't block the app, but show a warning
+                setTimeout(() => {
+                    showError('Warning: Chat server not accessible. Your conversations will not be saved.\n\nPlease check:\n1. Chat server is running (node chat-server.js)\n2. Port 3000 is available\n3. Check terminal for errors');
+                }, 2000);
+            }
             await loadChatHistory();
             await loadCurrentChat();
             chatInput.focus();
@@ -826,18 +833,25 @@
         // Chat server health check
         async function checkChatServerHealth() {
             try {
-                const response = await fetch(`${CHAT_SERVER_URL}/api/health`);
+                const response = await fetch(`${CHAT_SERVER_URL}/api/health`, {
+                    method: 'GET',
+                    signal: AbortSignal.timeout(5000) // 5 second timeout
+                });
                 if (response.ok) {
                     const health = await response.json();
                     console.log('Chat server health:', health);
                     return true;
                 } else {
-                    console.warn('Chat server health check failed');
+                    console.warn('Chat server health check failed:', response.status, response.statusText);
                     return false;
                 }
             } catch (error) {
                 console.error('Chat server not accessible:', error);
-                showError('Chat storage server not accessible. Chat history may not save.');
+                if (error.name === 'AbortError') {
+                    showError('Chat server timeout. The server may not be running or is too slow.');
+                } else {
+                    showError(`Chat storage server not accessible at ${CHAT_SERVER_URL}.\n\nPlease check:\n1. Chat server is running\n2. Port 3000 is not blocked\n3. Check terminal/console for errors`);
+                }
                 return false;
             }
         }
@@ -897,10 +911,36 @@
                     }
                     return true;
                 } else {
-                    throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+                    // Get error message from response
+                    let errorMessage = `HTTP ${response.status}: ${response.statusText}`;
+                    try {
+                        const errorData = await response.json();
+                        if (errorData.error) {
+                            errorMessage = errorData.error;
+                        }
+                    } catch (e) {
+                        // Couldn't parse error response
+                    }
+                    throw new Error(errorMessage);
                 }
             } catch (error) {
                 console.error(`Error saving chat (attempt ${retryCount + 1}):`, error);
+                
+                // Check if it's a connection error
+                if (error.message.includes('Failed to fetch') || error.message.includes('NetworkError') || error.name === 'TypeError') {
+                    const errorMsg = `Cannot connect to chat server at ${CHAT_SERVER_URL}. Make sure the chat server is running.`;
+                    if (retryCount === 0) {
+                        console.error(errorMsg);
+                    }
+                    if (retryCount < 2) {
+                        const delay = Math.pow(2, retryCount) * 1000;
+                        console.log(`Retrying save in ${delay}ms...`);
+                        await new Promise(resolve => setTimeout(resolve, delay));
+                        return saveChat(chatId, chatData, retryCount + 1);
+                    }
+                    showError(`Chat server not accessible. Please check:\n1. Chat server is running (port 3000)\n2. No firewall blocking the connection\n\nError: ${error.message}`);
+                    return false;
+                }
                 
                 // Retry up to 3 times with exponential backoff
                 if (retryCount < 2) {
@@ -910,7 +950,7 @@
                     return saveChat(chatId, chatData, retryCount + 1);
                 }
                 
-                showError('Failed to save chat after multiple attempts. Your data may be lost.');
+                showError(`Failed to save chat after multiple attempts.\n\nError: ${error.message}\n\nYour data may be lost. Check the chat server logs.`);
                 return false;
             }
         }
@@ -1153,8 +1193,43 @@
                 console.log('Sending message to Ollama:', message);
                 console.log('Ollama URL:', OLLAMA_URL);
                 
-                // Use exact model name as shown in terminal (dolphin-llama3:latest works, but dolphin-llama3 should too)
-                // Start with non-streaming to match terminal behavior exactly
+                // Hide typing indicator and create message bubble for streaming
+                typingIndicator.style.display = 'none';
+                emptyState.style.display = 'none';
+                
+                // Create message element for streaming response
+                const messageDiv = document.createElement('div');
+                messageDiv.className = 'message assistant';
+                
+                const avatar = document.createElement('div');
+                avatar.className = 'message-avatar';
+                avatar.innerHTML = `
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <path d="M5.59961 19.9203L7.12357 18.7012L7.13478 18.6926C7.45249 18.4384 7.61281 18.3101 7.79168 18.2188C7.95216 18.1368 8.12328 18.0771 8.2998 18.0408C8.49877 18 8.70603 18 9.12207 18H17.8031C18.921 18 19.4806 18 19.908 17.7822C20.2843 17.5905 20.5905 17.2842 20.7822 16.9079C21 16.4805 21 15.9215 21 14.8036V7.19691C21 6.07899 21 5.5192 20.7822 5.0918C20.5905 4.71547 20.2837 4.40973 19.9074 4.21799C19.4796 4 18.9203 4 17.8002 4H6.2002C5.08009 4 4.51962 4 4.0918 4.21799C3.71547 4.40973 3.40973 4.71547 3.21799 5.0918C3 5.51962 3 6.08009 3 7.2002V18.6712C3 19.7369 3 20.2696 3.21846 20.5433C3.40845 20.7813 3.69644 20.9198 4.00098 20.9195C4.35115 20.9191 4.76744 20.5861 5.59961 19.9203Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                `;
+                
+                const messageContent = document.createElement('div');
+                messageContent.className = 'message-content';
+                
+                const bubble = document.createElement('div');
+                bubble.className = 'message-bubble';
+                bubble.id = 'streaming-message-bubble';
+                bubble.textContent = '';
+                
+                const time = document.createElement('div');
+                time.className = 'message-time';
+                time.textContent = new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+                
+                messageContent.appendChild(bubble);
+                messageContent.appendChild(time);
+                messageDiv.appendChild(avatar);
+                messageDiv.appendChild(messageContent);
+                
+                chatMessages.insertBefore(messageDiv, typingIndicator);
+                chatMessages.scrollTop = chatMessages.scrollHeight;
+                
+                // Stream the response
                 const response = await fetch(`${OLLAMA_URL}/api/generate`, {
                     method: 'POST',
                     headers: {
@@ -1163,11 +1238,9 @@
                     body: JSON.stringify({
                         model: 'dolphin-llama3',
                         prompt: message,
-                        stream: false  // Non-streaming first - exactly like terminal
+                        stream: true
                     })
                 });
-
-                console.log('Response status:', response.status, response.statusText);
 
                 if (!response.ok) {
                     const errorText = await response.text();
@@ -1182,7 +1255,6 @@
                         errorMessage = errorText || errorMessage;
                     }
                     
-                    // Check if it's a model not found error
                     if (errorMessage.includes('model') || errorMessage.includes('not found') || response.status === 404) {
                         throw new Error(`Model 'dolphin-llama3' not found. Available models: dolphin-llama3:latest. Please try using 'dolphin-llama3:latest' or run: ollama pull dolphin-llama3`);
                     }
@@ -1190,29 +1262,80 @@
                     throw new Error(errorMessage);
                 }
 
-                const data = await response.json();
-                console.log('Response data:', data);
+                // Process streaming response
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                let fullResponse = '';
+                let buffer = '';
+                let isDone = false;
                 
-                if (!data) {
-                    throw new Error('Empty response from Ollama');
+                console.log('Starting to stream response...');
+                
+                while (!isDone) {
+                    const { done, value } = await reader.read();
+                    if (done) {
+                        console.log('Stream done');
+                        break;
+                    }
+                    
+                    // Decode chunk and add to buffer
+                    buffer += decoder.decode(value, { stream: true });
+                    
+                    // Process complete lines
+                    const lines = buffer.split('\n');
+                    // Keep the last incomplete line in buffer
+                    buffer = lines.pop() || '';
+                    
+                    for (const line of lines) {
+                        const trimmedLine = line.trim();
+                        if (!trimmedLine) continue;
+                        
+                        try {
+                            const data = JSON.parse(trimmedLine);
+                            if (data.response !== undefined) {
+                                fullResponse += data.response;
+                                // Update UI immediately
+                                bubble.textContent = fullResponse;
+                                // Smooth scroll
+                                requestAnimationFrame(() => {
+                                    chatMessages.scrollTop = chatMessages.scrollHeight;
+                                });
+                            }
+                            if (data.done) {
+                                console.log('Stream complete');
+                                isDone = true;
+                                break;
+                            }
+                        } catch (e) {
+                            // Skip invalid JSON lines
+                            console.warn('Failed to parse JSON line:', trimmedLine.substring(0, 50));
+                        }
+                    }
                 }
                 
-                if (!data.response) {
-                    console.error('Invalid response structure:', data);
-                    throw new Error('Invalid response from Ollama. Response: ' + JSON.stringify(data));
+                // Process any remaining buffer
+                if (buffer.trim() && !isDone) {
+                    try {
+                        const data = JSON.parse(buffer.trim());
+                        if (data.response !== undefined) {
+                            fullResponse += data.response;
+                            bubble.textContent = fullResponse;
+                        }
+                        if (data.done) {
+                            isDone = true;
+                        }
+                    } catch (e) {
+                        console.warn('Failed to parse final buffer:', buffer.substring(0, 50));
+                    }
                 }
                 
-                const aiResponse = data.response;
+                console.log('Streaming complete. Total length:', fullResponse.length);
+                
+                // Format the final message (convert newlines to <br>)
+                bubble.innerHTML = formatMessage(fullResponse);
+                
                 const aiTimestamp = new Date().toISOString();
-
-                // Hide typing indicator
-                typingIndicator.style.display = 'none';
-                emptyState.style.display = 'none';
-
-                // Add AI response
-                console.log('Adding AI response:', aiResponse.substring(0, 50) + '...');
-                addMessage('assistant', aiResponse, aiTimestamp);
-                chat.messages.push({ role: 'assistant', content: aiResponse, timestamp: aiTimestamp });
+                chat.messages.push({ role: 'assistant', content: fullResponse, timestamp: aiTimestamp });
                 chat.updatedAt = aiTimestamp;
 
                 await saveChat(currentChatId, chat);

@@ -20,8 +20,10 @@ async function ensureChatsDir() {
     try {
         await fs.mkdir(CHATS_DIR, { recursive: true });
         await fs.mkdir(path.join(CHATS_DIR, 'backups'), { recursive: true });
+        console.log('Chats directory ready:', CHATS_DIR);
     } catch (error) {
         console.error('Error creating chats directory:', error);
+        throw new Error(`Cannot create chats directory: ${error.message}. Check permissions.`);
     }
 }
 
@@ -196,6 +198,7 @@ async function saveChat(res, chatId, body) {
         try {
             const stats = await fs.stat(chatFile);
             if (stats.isFile()) {
+                await fs.mkdir(backupDir, { recursive: true });
                 const backupFile = path.join(backupDir, `${chatId}_${Date.now()}.json`);
                 await fs.copyFile(chatFile, backupFile);
                 backupCreated = true;
@@ -206,21 +209,43 @@ async function saveChat(res, chatId, body) {
         
         // Save new version
         const tempFile = chatFile + '.tmp';
-        await fs.writeFile(tempFile, JSON.stringify(chatData, null, 2), 'utf8');
+        try {
+            await fs.writeFile(tempFile, JSON.stringify(chatData, null, 2), 'utf8');
+        } catch (writeError) {
+            console.error('Error writing temp file:', writeError);
+            throw new Error(`Failed to write chat file: ${writeError.message}`);
+        }
         
         // Atomic move
         try {
-            await fs.unlink(chatFile);
-        } catch (error) {
-            // File might not exist
+            try {
+                await fs.unlink(chatFile);
+            } catch (error) {
+                // File might not exist, that's okay
+            }
+            await fs.rename(tempFile, chatFile);
+        } catch (moveError) {
+            console.error('Error moving temp file:', moveError);
+            // Try to clean up temp file
+            try {
+                await fs.unlink(tempFile);
+            } catch (e) {
+                // Ignore cleanup errors
+            }
+            throw new Error(`Failed to save chat file: ${moveError.message}`);
         }
-        await fs.rename(tempFile, chatFile);
         
         // Update index
-        await updateChatIndex(chatData);
+        try {
+            await updateChatIndex(chatData);
+        } catch (indexError) {
+            console.error('Error updating index:', indexError);
+            // Don't fail the save if index update fails
+        }
         
         sendJSONResponse(res, { success: true, backup_created: backupCreated });
     } catch (error) {
+        console.error('Error in saveChat:', error);
         sendError(res, 500, `Error saving chat: ${error.message}`);
     }
 }
@@ -309,17 +334,18 @@ async function exportAllChats(res) {
 
 // Request handler
 async function handleRequest(req, res) {
-    const url = new URL(req.url, `http://${req.headers.host}`);
-    const pathname = url.pathname;
-    const method = req.method;
-    
-    // Handle CORS preflight
-    if (method === 'OPTIONS') {
-        setCORSHeaders(res);
-        res.writeHead(200);
-        res.end();
-        return;
-    }
+    try {
+        const url = new URL(req.url, `http://${req.headers.host}`);
+        const pathname = url.pathname;
+        const method = req.method;
+        
+        // Handle CORS preflight
+        if (method === 'OPTIONS') {
+            setCORSHeaders(res);
+            res.writeHead(200);
+            res.end();
+            return;
+        }
     
     // Handle GET requests
     if (method === 'GET') {
@@ -360,14 +386,32 @@ async function handleRequest(req, res) {
         return;
     }
     
-    sendError(res, 405, 'Method Not Allowed');
+        sendError(res, 405, 'Method Not Allowed');
+    } catch (error) {
+        console.error('Error in handleRequest:', error);
+        if (!res.headersSent) {
+            sendError(res, 500, `Internal server error: ${error.message}`);
+        }
+    }
 }
 
 // Start server
 async function startServer() {
-    await ensureChatsDir();
+    try {
+        await ensureChatsDir();
+    } catch (error) {
+        console.error('Failed to initialize chats directory:', error);
+        process.exit(1);
+    }
     
-    const server = http.createServer(handleRequest);
+    const server = http.createServer((req, res) => {
+        handleRequest(req, res).catch(error => {
+            console.error('Unhandled request error:', error);
+            if (!res.headersSent) {
+                sendError(res, 500, `Internal server error: ${error.message}`);
+            }
+        });
+    });
     
     server.listen(PORT, 'localhost', () => {
         console.log(`Chat server running on http://localhost:${PORT}`);
@@ -376,6 +420,9 @@ async function startServer() {
     
     server.on('error', (error) => {
         console.error('Error starting chat server:', error.message);
+        if (error.code === 'EADDRINUSE') {
+            console.error(`Port ${PORT} is already in use. Please stop the existing server.`);
+        }
         process.exit(1);
     });
     
@@ -387,13 +434,32 @@ async function startServer() {
             process.exit(0);
         });
     });
+    
+    process.on('uncaughtException', (error) => {
+        console.error('Uncaught exception:', error);
+    });
+    
+    process.on('unhandledRejection', (error) => {
+        console.error('Unhandled rejection:', error);
+    });
 }
 
 // Main
 console.log('Dolphin AI Chat Server');
 console.log('========================');
+console.log(`Starting on port ${PORT}...`);
+console.log(`Chats directory: ${CHATS_DIR}`);
+console.log('');
+
 startServer().catch(error => {
     console.error('Failed to start chat server:', error);
+    console.error('Error details:', error.stack);
+    console.error('');
+    console.error('Troubleshooting:');
+    console.error('1. Check if port 3000 is already in use');
+    console.error('2. Verify Node.js is installed: node --version');
+    console.error('3. Check file permissions for the project directory');
+    console.error('4. Try running: npm install');
     process.exit(1);
 });
 
