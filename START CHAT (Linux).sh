@@ -34,8 +34,9 @@ if ! command_exists ollama; then
     exit 1
 fi
 
-if ! command_exists python3; then
-    echo -e "${RED}ERROR: Python 3 is not installed. Please install it first.${NC}"
+if ! command_exists node; then
+    echo -e "${RED}ERROR: Node.js is not installed. Please install it first.${NC}"
+    echo "   sudo apt install nodejs npm  # or use your package manager"
     exit 1
 fi
 
@@ -54,8 +55,8 @@ echo ""
 # Clean up any existing processes
 echo -e "${YELLOW}Cleaning up existing processes...${NC}"
 pkill -f "ollama serve" 2>/dev/null || true
-pkill -f "python3 -m http.server" 2>/dev/null || true
-pkill -f "chat_server.py" 2>/dev/null || true
+pkill -f "http-server" 2>/dev/null || true
+pkill -f "chat-server.js" 2>/dev/null || true
 sleep 2
 
 # Start Ollama server
@@ -73,7 +74,14 @@ echo -e "${GREEN}Ollama server running on port 11434${NC}"
 # Start chat server
 echo -e "${YELLOW}Starting chat server...${NC}"
 cd "$SCRIPT_DIR"
-python3 chat_server.py &
+
+# Install Node.js dependencies if needed
+if [ ! -d "node_modules" ]; then
+    echo -e "${YELLOW}Installing Node.js dependencies...${NC}"
+    npm install
+fi
+
+node chat-server.js &
 CHAT_SERVER_PID=$!
 
 # Wait for chat server to start
@@ -83,7 +91,7 @@ echo -e "${GREEN}Chat server running on port 3000${NC}"
 # Start web server
 echo -e "${YELLOW}Starting web server...${NC}"
 cd "$SCRIPT_DIR"
-python3 -m http.server 8000 > /dev/null 2>&1 &
+npm run web-server > /dev/null 2>&1 &
 SERVER_PID=$!
 sleep 2
 
@@ -124,6 +132,7 @@ cleanup() {
     echo -e "${YELLOW}Stopping services...${NC}"
     kill $OLLAMA_PID 2>/dev/null || true
     kill $CHAT_SERVER_PID 2>/dev/null || true
+    pkill -f "node chat-server.js" 2>/dev/null || true
     kill $SERVER_PID 2>/dev/null || true
     echo -e "${GREEN}Services stopped${NC}"
     exit 0

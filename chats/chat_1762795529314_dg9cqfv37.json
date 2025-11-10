@@ -1,0 +1,20 @@
+{
+  "id": "chat_1762795529314_dg9cqfv37",
+  "title": "whats up",
+  "createdAt": "2025-11-10T17:25:29.314Z",
+  "updatedAt": "2025-11-10T17:25:35.164Z",
+  "messageCount": 0,
+  "lastMessage": "",
+  "messages": [
+    {
+      "role": "user",
+      "content": "whats up",
+      "timestamp": "2025-11-10T17:25:34.178Z"
+    },
+    {
+      "role": "assistant",
+      "content": "Just swimming along and helping users like you! How can I assist you today?",
+      "timestamp": "2025-11-10T17:25:35.164Z"
+    }
+  ]
+}

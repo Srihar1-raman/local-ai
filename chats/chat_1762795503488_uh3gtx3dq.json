@@ -1,0 +1,13 @@
+{
+  "id": "chat_1762795503488_uh3gtx3dq",
+  "title": "Tell me a creative story",
+  "messages": [
+    {
+      "role": "user",
+      "content": "Tell me a creative story",
+      "timestamp": "2025-11-10T17:25:03.489Z"
+    }
+  ],
+  "createdAt": "2025-11-10T17:25:03.488Z",
+  "updatedAt": "2025-11-10T17:25:03.515Z"
+}

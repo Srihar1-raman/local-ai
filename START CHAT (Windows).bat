@@ -57,29 +57,28 @@ if errorlevel 1 (
 
 echo    - Ollama: OK
 
-REM Check if Python is available
-where python >nul 2>&1
+REM Check if Node.js is available
+where node >nul 2>&1
 if errorlevel 1 (
-    echo ERROR: Python is not installed or not in PATH!
+    echo ERROR: Node.js is not installed or not in PATH!
     echo.
-    echo Please install Python 3 from: https://www.python.org/downloads/
-    echo Make sure to check "Add Python to PATH" during installation!
+    echo Please install Node.js from: https://nodejs.org/
     echo.
     pause
     exit /b 1
 )
 
-python --version >nul 2>&1
+node --version >nul 2>&1
 if errorlevel 1 (
-    echo ERROR: Python command failed!
+    echo ERROR: Node.js command failed!
     echo.
-    echo Please ensure Python 3 is properly installed.
+    echo Please ensure Node.js is properly installed.
     echo.
     pause
     exit /b 1
 )
 
-echo    - Python: OK
+echo    - Node.js: OK
 
 echo All prerequisites found
 echo.
@@ -182,14 +181,23 @@ echo.
 REM Start chat server
 echo [7/7] Starting chat and web servers...
 cd /d "%SCRIPT_DIR%"
-if not exist "chat_server.py" (
-    echo ERROR: chat_server.py not found in %SCRIPT_DIR%
+if not exist "chat-server.js" (
+    echo ERROR: chat-server.js not found in %SCRIPT_DIR%
     echo.
     pause
     exit /b 1
 )
 
-start "Chat Server" /min python chat_server.py
+REM Install Node.js dependencies if needed
+if not exist "node_modules" (
+    echo Installing Node.js dependencies...
+    call npm install
+    if errorlevel 1 (
+        echo WARNING: npm install failed, continuing anyway...
+    )
+)
+
+start "Chat Server" /min node chat-server.js
 if errorlevel 1 (
     echo ERROR: Failed to start chat server!
     echo.
@@ -201,7 +209,7 @@ REM Wait a moment for chat server to start
 timeout /t 3 /nobreak >nul
 
 REM Start web server
-start "Web Server" /min python -m http.server 8000
+start "Web Server" /min npm run web-server
 if errorlevel 1 (
     echo ERROR: Failed to start web server!
     echo.
@@ -249,7 +257,9 @@ echo.
 echo Stopping services...
 taskkill /f /im ollama.exe >nul 2>&1
 taskkill /f /fi "WINDOWTITLE eq Chat Server*" >nul 2>&1
+taskkill /f /im node.exe >nul 2>&1
 taskkill /f /fi "WINDOWTITLE eq Web Server*" >nul 2>&1
+pkill -f "http-server" >nul 2>&1
 echo.
 echo All services stopped.
 echo.

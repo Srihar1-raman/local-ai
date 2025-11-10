@@ -22,3 +22,6 @@ ollama/models/*
 
 # OS files
 Thumbs.db
+
+# Node.js
+node_modules/

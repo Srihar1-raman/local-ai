@@ -1,0 +1,15 @@
+{
+  "id": "chat_1762795512915_w57mri3a1",
+  "title": "hi",
+  "createdAt": "2025-11-10T17:25:12.915Z",
+  "updatedAt": "2025-11-10T17:25:26.298Z",
+  "messageCount": 0,
+  "lastMessage": "",
+  "messages": [
+    {
+      "role": "user",
+      "content": "hi",
+      "timestamp": "2025-11-10T17:25:26.298Z"
+    }
+  ]
+}

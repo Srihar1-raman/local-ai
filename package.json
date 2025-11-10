@@ -1,0 +1,26 @@
+{
+  "name": "local-ai-chat",
+  "version": "1.0.0",
+  "description": "Local AI Chat Interface with Ollama",
+  "main": "chat-server.js",
+  "scripts": {
+    "start": "node chat-server.js",
+    "chat-server": "node chat-server.js",
+    "web-server": "http-server -p 8000 -c-1"
+  },
+  "keywords": [
+    "ai",
+    "chat",
+    "ollama",
+    "local"
+  ],
+  "author": "",
+  "license": "ISC",
+  "engines": {
+    "node": ">=12.0.0"
+  },
+  "dependencies": {
+    "http-server": "^14.1.1"
+  }
+}
+
