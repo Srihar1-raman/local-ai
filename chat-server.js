@@ -7,24 +7,114 @@
  */
 
 const http = require('http');
-const fs = require('fs').promises;
+const fs = require('fs');
+const fsPromises = require('fs').promises;
 const path = require('path');
 const { URL } = require('url');
 
 const PORT = 3000;
-const CHATS_DIR = path.join(__dirname, 'chats');
-const INDEX_FILE = path.join(CHATS_DIR, 'index.json');
+// Use E drive path for chat storage
+// On Windows, we need to properly construct the path with backslashes
+const E_DRIVE_PATH = process.platform === 'win32' 
+    ? path.join('E:\\', 'preojsemmain', 'projsem main', 'init chat')
+    : path.join('E:', 'preojsemmain', 'projsem main', 'init chat');
+const FALLBACK_DIR = path.join(__dirname, 'chats');
+let CHATS_DIR = E_DRIVE_PATH;
+
+// Get index file path (will be updated when CHATS_DIR is determined)
+function getIndexFile() {
+    return path.join(CHATS_DIR, 'index.json');
+}
+
+// Check if E drive exists and is accessible
+async function checkEDriveAccess() {
+    try {
+        // Try to access E drive root
+        await fsPromises.access('E:\\', fs.constants.F_OK);
+        return true;
+    } catch (error) {
+        return false;
+    }
+}
 
 // Ensure chats directory exists
 async function ensureChatsDir() {
     try {
-        await fs.mkdir(CHATS_DIR, { recursive: true });
-        await fs.mkdir(path.join(CHATS_DIR, 'backups'), { recursive: true });
+        // First, try to use E drive if on Windows
+        if (process.platform === 'win32') {
+            const eDriveAvailable = await checkEDriveAccess();
+            if (!eDriveAvailable) {
+                console.warn('E drive not accessible, using fallback directory:', FALLBACK_DIR);
+                CHATS_DIR = FALLBACK_DIR;
+            }
+        }
+        
+        // Create directory structure
+        await fsPromises.mkdir(CHATS_DIR, { recursive: true });
+        await fsPromises.mkdir(path.join(CHATS_DIR, 'backups'), { recursive: true });
+        
+        // Test write access
+        const testFile = path.join(CHATS_DIR, '.write-test');
+        try {
+            await fsPromises.writeFile(testFile, 'test', 'utf8');
+            await fsPromises.unlink(testFile);
+        } catch (writeError) {
+            throw new Error(`Directory exists but is not writable: ${writeError.message}`);
+        }
+        
         console.log('Chats directory ready:', CHATS_DIR);
     } catch (error) {
         console.error('Error creating chats directory:', error);
-        throw new Error(`Cannot create chats directory: ${error.message}. Check permissions.`);
+        // Try fallback if E drive failed
+        if (CHATS_DIR === E_DRIVE_PATH && process.platform === 'win32') {
+            console.warn('Attempting to use fallback directory...');
+            CHATS_DIR = FALLBACK_DIR;
+            try {
+                await fsPromises.mkdir(CHATS_DIR, { recursive: true });
+                await fsPromises.mkdir(path.join(CHATS_DIR, 'backups'), { recursive: true });
+                console.log('Using fallback directory:', CHATS_DIR);
+            } catch (fallbackError) {
+                throw new Error(`Cannot create chats directory. E drive error: ${error.message}. Fallback error: ${fallbackError.message}. Check permissions.`);
+            }
+        } else {
+            throw new Error(`Cannot create chats directory: ${error.message}. Check permissions.`);
+        }
     }
+}
+
+// Rebuild index from existing chat_*.json files
+async function rebuildIndex() {
+    await ensureChatsDir();
+    const files = await fsPromises.readdir(CHATS_DIR);
+    const indexData = {};
+    for (const f of files) {
+        if (!f.endsWith('.json')) continue;
+        if (f === 'index.json' || f === 'current_chat.json') continue;
+            const full = path.join(CHATS_DIR, f);
+        try {
+            const data = JSON.parse(await fsPromises.readFile(full, 'utf8'));
+            if (data && data.id) {
+                indexData[data.id] = {
+                    id: data.id,
+                    title: data.title || 'New Chat',
+                    createdAt: data.createdAt || new Date().toISOString(),
+                    updatedAt: data.updatedAt || data.createdAt || new Date().toISOString(),
+                    messageCount: Array.isArray(data.messages) ? data.messages.length : 0,
+                    lastMessage: Array.isArray(data.messages) && data.messages.length > 0
+                        ? String(data.messages[data.messages.length - 1].content || '').substring(0, 100) + '...'
+                        : ''
+                };
+            }
+        } catch {
+            // Skip unreadable/corrupt individual chat files
+        }
+    }
+    const indexFile = getIndexFile();
+    const temp = indexFile + '.tmp';
+    await fsPromises.writeFile(temp, JSON.stringify(indexData, null, 2), 'utf8');
+    try { await fsPromises.unlink(indexFile); } catch {}
+    await fsPromises.rename(temp, indexFile);
+    return indexData;
 }
 
 // CORS headers
@@ -38,7 +128,8 @@ function setCORSHeaders(res) {
 function sendJSONResponse(res, data, statusCode = 200) {
     res.writeHead(statusCode, {
         'Content-Type': 'application/json',
-        'Access-Control-Allow-Origin': '*'
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS'
     });
     res.end(JSON.stringify(data));
 }
@@ -47,7 +138,8 @@ function sendJSONResponse(res, data, statusCode = 200) {
 function sendError(res, statusCode, message) {
     res.writeHead(statusCode, {
         'Content-Type': 'application/json',
-        'Access-Control-Allow-Origin': '*'
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS'
     });
     res.end(JSON.stringify({ error: message }));
 }
@@ -56,14 +148,29 @@ function sendError(res, statusCode, message) {
 async function getAllChats(res) {
     try {
         try {
-            const data = await fs.readFile(INDEX_FILE, 'utf8');
+            const indexFile = getIndexFile();
+            const data = await fsPromises.readFile(indexFile, 'utf8');
             const indexData = JSON.parse(data);
-            sendJSONResponse(res, indexData);
+            // If index exists but is empty, try to rebuild once
+            if (indexData && Object.keys(indexData).length === 0) {
+                const rebuilt = await rebuildIndex();
+                sendJSONResponse(res, rebuilt);
+            } else {
+                sendJSONResponse(res, indexData);
+            }
         } catch (error) {
             if (error.code === 'ENOENT') {
-                sendJSONResponse(res, {});
+                // Missing index -> rebuild
+                const rebuilt = await rebuildIndex();
+                sendJSONResponse(res, rebuilt);
             } else {
-                throw error;
+                // Parse error or other issue -> try rebuild once
+                try {
+                    const rebuilt = await rebuildIndex();
+                    sendJSONResponse(res, rebuilt);
+                } catch (rebuildErr) {
+                    throw error;
+                }
             }
         }
     } catch (error) {
@@ -76,7 +183,7 @@ async function getCurrentChat(res) {
     try {
         const currentChatFile = path.join(CHATS_DIR, 'current_chat.json');
         try {
-            const data = await fs.readFile(currentChatFile, 'utf8');
+            const data = await fsPromises.readFile(currentChatFile, 'utf8');
             const chatData = JSON.parse(data);
             sendJSONResponse(res, chatData);
         } catch (error) {
@@ -96,7 +203,7 @@ async function getChat(res, chatId) {
     try {
         const chatFile = path.join(CHATS_DIR, `${chatId}.json`);
         try {
-            const data = await fs.readFile(chatFile, 'utf8');
+            const data = await fsPromises.readFile(chatFile, 'utf8');
             const chatData = JSON.parse(data);
             sendJSONResponse(res, chatData);
         } catch (error) {
@@ -144,8 +251,9 @@ function validateChatData(chatData) {
 async function updateChatIndex(chatData) {
     try {
         let indexData = {};
+        const indexFile = getIndexFile();
         try {
-            const data = await fs.readFile(INDEX_FILE, 'utf8');
+            const data = await fsPromises.readFile(indexFile, 'utf8');
             indexData = JSON.parse(data);
         } catch (error) {
             // Index file doesn't exist, start with empty object
@@ -163,16 +271,16 @@ async function updateChatIndex(chatData) {
                 : ''
         };
         
-        const tempFile = INDEX_FILE + '.tmp';
-        await fs.writeFile(tempFile, JSON.stringify(indexData, null, 2), 'utf8');
+        const tempFile = indexFile + '.tmp';
+        await fsPromises.writeFile(tempFile, JSON.stringify(indexData, null, 2), 'utf8');
         
         // Atomic move
         try {
-            await fs.unlink(INDEX_FILE);
+            await fsPromises.unlink(indexFile);
         } catch (error) {
             // File might not exist, that's okay
         }
-        await fs.rename(tempFile, INDEX_FILE);
+        await fsPromises.rename(tempFile, indexFile);
     } catch (error) {
         console.error('Warning: Could not update chat index:', error.message);
     }
@@ -196,11 +304,11 @@ async function saveChat(res, chatId, body) {
         // Create backup if file exists
         let backupCreated = false;
         try {
-            const stats = await fs.stat(chatFile);
+            const stats = await fsPromises.stat(chatFile);
             if (stats.isFile()) {
-                await fs.mkdir(backupDir, { recursive: true });
+                await fsPromises.mkdir(backupDir, { recursive: true });
                 const backupFile = path.join(backupDir, `${chatId}_${Date.now()}.json`);
-                await fs.copyFile(chatFile, backupFile);
+                await fsPromises.copyFile(chatFile, backupFile);
                 backupCreated = true;
             }
         } catch (error) {
@@ -210,7 +318,7 @@ async function saveChat(res, chatId, body) {
         // Save new version
         const tempFile = chatFile + '.tmp';
         try {
-            await fs.writeFile(tempFile, JSON.stringify(chatData, null, 2), 'utf8');
+            await fsPromises.writeFile(tempFile, JSON.stringify(chatData, null, 2), 'utf8');
         } catch (writeError) {
             console.error('Error writing temp file:', writeError);
             throw new Error(`Failed to write chat file: ${writeError.message}`);
@@ -219,16 +327,16 @@ async function saveChat(res, chatId, body) {
         // Atomic move
         try {
             try {
-                await fs.unlink(chatFile);
+                await fsPromises.unlink(chatFile);
             } catch (error) {
                 // File might not exist, that's okay
             }
-            await fs.rename(tempFile, chatFile);
+            await fsPromises.rename(tempFile, chatFile);
         } catch (moveError) {
             console.error('Error moving temp file:', moveError);
             // Try to clean up temp file
             try {
-                await fs.unlink(tempFile);
+                await fsPromises.unlink(tempFile);
             } catch (e) {
                 // Ignore cleanup errors
             }
@@ -257,11 +365,68 @@ async function saveCurrentChat(res, body) {
         await ensureChatsDir();
         
         const currentChatFile = path.join(CHATS_DIR, 'current_chat.json');
-        await fs.writeFile(currentChatFile, JSON.stringify(data, null, 2), 'utf8');
+        await fsPromises.writeFile(currentChatFile, JSON.stringify(data, null, 2), 'utf8');
         
         sendJSONResponse(res, { success: true });
     } catch (error) {
         sendError(res, 500, `Error saving current chat: ${error.message}`);
+    }
+}
+
+// Delete chat
+async function deleteChat(res, chatId) {
+    try {
+        await ensureChatsDir();
+        
+        const chatFile = path.join(CHATS_DIR, `${chatId}.json`);
+        const backupDir = path.join(CHATS_DIR, 'backups');
+        
+        // Delete the chat file
+        try {
+            await fsPromises.unlink(chatFile);
+            console.log(`Deleted chat file: ${chatFile}`);
+        } catch (error) {
+            if (error.code !== 'ENOENT') {
+                throw error;
+            }
+            // File doesn't exist, that's okay
+        }
+        
+        // Delete backups for this chat
+        try {
+            const backupFiles = await fsPromises.readdir(backupDir);
+            for (const file of backupFiles) {
+                if (file.startsWith(`${chatId}_`)) {
+                    await fsPromises.unlink(path.join(backupDir, file));
+                    console.log(`Deleted backup: ${file}`);
+                }
+            }
+        } catch (error) {
+            // Backup directory might not exist or be empty, that's okay
+        }
+        
+        // Remove from index
+        try {
+            const indexFile = getIndexFile();
+            const indexData = JSON.parse(await fsPromises.readFile(indexFile, 'utf8'));
+            delete indexData[chatId];
+            
+            const tempFile = indexFile + '.tmp';
+            await fsPromises.writeFile(tempFile, JSON.stringify(indexData, null, 2), 'utf8');
+            try {
+                await fsPromises.unlink(indexFile);
+            } catch (error) {
+                // File might not exist, that's okay
+            }
+            await fsPromises.rename(tempFile, indexFile);
+        } catch (error) {
+            console.error('Warning: Could not update index after deletion:', error.message);
+            // Don't fail the deletion if index update fails
+        }
+        
+        sendJSONResponse(res, { success: true, message: 'Chat deleted successfully' });
+    } catch (error) {
+        sendError(res, 500, `Error deleting chat: ${error.message}`);
     }
 }
 
@@ -270,7 +435,7 @@ async function getHealthStatus(res) {
     try {
         let totalChats = 0;
         try {
-            const files = await fs.readdir(CHATS_DIR);
+            const files = await fsPromises.readdir(CHATS_DIR);
             totalChats = files.filter(f => f.endsWith('.json') && f !== 'index.json' && f !== 'current_chat.json').length;
         } catch (error) {
             // Directory might not exist
@@ -303,7 +468,8 @@ async function exportAllChats(res) {
         
         // Load index
         try {
-            const indexData = await fs.readFile(INDEX_FILE, 'utf8');
+            const indexFile = getIndexFile();
+            const indexData = await fsPromises.readFile(indexFile, 'utf8');
             exportData.index = JSON.parse(indexData);
         } catch (error) {
             // Index doesn't exist
@@ -313,7 +479,7 @@ async function exportAllChats(res) {
         for (const chatId in exportData.index) {
             const chatFile = path.join(CHATS_DIR, `${chatId}.json`);
             try {
-                const chatData = await fs.readFile(chatFile, 'utf8');
+                const chatData = await fsPromises.readFile(chatFile, 'utf8');
                 exportData.chats[chatId] = JSON.parse(chatData);
             } catch (error) {
                 // Chat file doesn't exist, skip it
@@ -353,6 +519,13 @@ async function handleRequest(req, res) {
             await getAllChats(res);
         } else if (pathname === '/api/current-chat') {
             await getCurrentChat(res);
+        } else if (pathname === '/api/rebuild-index') {
+            try {
+                const idx = await rebuildIndex();
+                sendJSONResponse(res, { success: true, index: idx });
+            } catch (e) {
+                sendError(res, 500, `Rebuild failed: ${e.message}`);
+            }
         } else if (pathname === '/api/health') {
             await getHealthStatus(res);
         } else if (pathname === '/api/export') {
@@ -386,7 +559,22 @@ async function handleRequest(req, res) {
         return;
     }
     
-        sendError(res, 405, 'Method Not Allowed');
+    // Handle DELETE requests
+    if (method === 'DELETE') {
+        if (pathname.startsWith('/api/chats/')) {
+            const chatId = pathname.split('/').pop();
+            console.log(`DELETE request for chat: ${chatId}`);
+            await deleteChat(res, chatId);
+        } else {
+            console.log(`DELETE request for unknown path: ${pathname}`);
+            sendError(res, 404, 'Not Found');
+        }
+        return;
+    }
+    
+    // If we get here, method is not supported
+    console.log(`Unsupported method: ${method} for path: ${pathname}`);
+    sendError(res, 405, 'Method Not Allowed');
     } catch (error) {
         console.error('Error in handleRequest:', error);
         if (!res.headersSent) {

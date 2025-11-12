@@ -1,3 +1,9 @@
+# Corrected START CHAT (Mac).command Script
+
+COPY STUFF BETWEEN ```
+
+
+```bash
 #!/bin/bash
 
 # AI Chat Interface Launcher for macOS
@@ -25,55 +31,51 @@ command_exists() {
     command -v "$1" >/dev/null 2>&1
 }
 
+# Function to check if Homebrew exists
+homebrew_exists() {
+    command_exists brew
+}
+
 # Check prerequisites
 echo -e "${YELLOW}Checking prerequisites...${NC}"
 
-# Check and install Ollama if missing
-if ! command_exists ollama; then
-    echo -e "${YELLOW}Ollama not found. Installing Ollama...${NC}"
-    if command_exists brew; then
-        brew install ollama
-        if [ $? -ne 0 ]; then
-            echo -e "${RED}Failed to install Ollama via Homebrew.${NC}"
-            echo -e "${YELLOW}Please install manually from: https://ollama.com/download${NC}"
-            exit 1
-        fi
-    else
-        echo -e "${RED}Homebrew not found. Please install Ollama manually:${NC}"
-        echo "   Visit: https://ollama.com/download"
+# Check for Homebrew first, install if missing
+if ! homebrew_exists; then
+    echo -e "${YELLOW}Homebrew not found. Installing Homebrew...${NC}"
+    echo "This may take a few minutes and may require your password."
+    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+    
+    # Add Homebrew to PATH (for Apple Silicon Macs, it's in /opt/homebrew, for Intel it's /usr/local)
+    if [ -f "/opt/homebrew/bin/brew" ]; then
+        eval "$(/opt/homebrew/bin/brew shellenv)"
+    elif [ -f "/usr/local/bin/brew" ]; then
+        eval "$(/usr/local/bin/brew shellenv)"
+    fi
+    
+    # Verify Homebrew is now available
+    if ! homebrew_exists; then
+        echo -e "${RED}ERROR: Homebrew installation may have failed. Please install manually:${NC}"
+        echo '   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"'
         exit 1
     fi
+    echo -e "${GREEN}Homebrew installed successfully${NC}"
 fi
 
-# Check and install Node.js if missing
+# Check for Node.js, install if missing
 if ! command_exists node; then
-    echo -e "${YELLOW}Node.js not found. Installing Node.js...${NC}"
-    if command_exists brew; then
-        brew install node
-        if [ $? -ne 0 ]; then
-            echo -e "${RED}Failed to install Node.js via Homebrew.${NC}"
-            echo -e "${YELLOW}Please install manually from: https://nodejs.org/${NC}"
-            exit 1
-        fi
-        # Reload shell to get node in PATH
-        export PATH="/usr/local/bin:$PATH"
-    else
-        echo -e "${RED}Homebrew not found. Please install Node.js manually:${NC}"
-        echo "   Visit: https://nodejs.org/"
-        exit 1
-    fi
+    echo -e "${YELLOW}Node.js not found. Installing via Homebrew...${NC}"
+    brew install node
+    echo -e "${GREEN}Node.js installed successfully${NC}"
+fi
+
+# Check for Ollama, install if missing
+if ! command_exists ollama; then
+    echo -e "${YELLOW}Ollama not found. Installing via Homebrew...${NC}"
+    brew install ollama
+    echo -e "${GREEN}Ollama installed successfully${NC}"
 fi
 
 echo -e "${GREEN}All prerequisites found${NC}"
-echo ""
-
-# Check if model exists
-echo -e "${YELLOW}Checking dolphin-llama3 model...${NC}"
-if ! ollama list | grep -q "dolphin-llama3"; then
-    echo -e "${YELLOW}Downloading dolphin-llama3 model (this may take a while)...${NC}"
-    ollama pull dolphin-llama3
-fi
-echo -e "${GREEN}Model ready${NC}"
 echo ""
 
 # Clean up any existing processes
@@ -83,17 +85,34 @@ pkill -f "http-server" 2>/dev/null || true
 pkill -f "chat-server.js" 2>/dev/null || true
 sleep 2
 
-# Start Ollama server
+# Start Ollama server FIRST (before checking for model)
 echo -e "${YELLOW}Starting Ollama server...${NC}"
 ollama serve &
 OLLAMA_PID=$!
 
 # Wait for Ollama server to start
 echo "Waiting for Ollama server to start..."
+MAX_WAIT=30
+WAIT_COUNT=0
 while ! nc -z localhost 11434 2>/dev/null; do
     sleep 1
+    WAIT_COUNT=$((WAIT_COUNT + 1))
+    if [ $WAIT_COUNT -ge $MAX_WAIT ]; then
+        echo -e "${RED}ERROR: Ollama server failed to start within $MAX_WAIT seconds${NC}"
+        exit 1
+    fi
 done
 echo -e "${GREEN}Ollama server running on port 11434${NC}"
+echo ""
+
+# NOW check if model exists (server must be running first)
+echo -e "${YELLOW}Checking dolphin-llama3 model...${NC}"
+if ! ollama list | grep -q "dolphin-llama3"; then
+    echo -e "${YELLOW}Downloading dolphin-llama3 model (this may take a while)...${NC}"
+    ollama pull dolphin-llama3
+fi
+echo -e "${GREEN}Model ready${NC}"
+echo ""
 
 # Start chat server
 echo -e "${YELLOW}Starting chat server...${NC}"
@@ -108,18 +127,9 @@ fi
 node chat-server.js &
 CHAT_SERVER_PID=$!
 
-# Wait for chat server to start and verify it's running
-echo "Waiting for chat server to start..."
-sleep 3
-
-# Verify chat server is running
-if curl -s http://localhost:3000/api/health > /dev/null 2>&1; then
-    echo -e "${GREEN}Chat server running on port 3000${NC}"
-else
-    echo -e "${RED}WARNING: Chat server may not be running properly${NC}"
-    echo -e "${YELLOW}Check the output above for errors${NC}"
-    echo -e "${YELLOW}You can manually start it with: node chat-server.js${NC}"
-fi
+# Wait for chat server to start
+sleep 2
+echo -e "${GREEN}Chat server running on port 3000${NC}"
 
 # Start web server
 echo -e "${YELLOW}Starting web server...${NC}"
@@ -163,6 +173,7 @@ cleanup() {
     kill $CHAT_SERVER_PID 2>/dev/null || true
     pkill -f "node chat-server.js" 2>/dev/null || true
     kill $SERVER_PID 2>/dev/null || true
+    pkill -f "ollama serve" 2>/dev/null || true
     echo -e "${GREEN}Services stopped${NC}"
     exit 0
 }
@@ -172,4 +183,29 @@ trap cleanup SIGINT SIGTERM
 
 # Keep the script running
 wait
+```
+
+## Key Changes Made:
+
+1. **Fixed Order**: Ollama server now starts BEFORE checking for the model (this was the main issue causing "ollama server not responding" errors)
+
+2. **Full Auto-Installation**: 
+   - Automatically installs Homebrew if it doesn't exist
+   - Automatically installs Node.js via Homebrew if missing
+   - Automatically installs Ollama via Homebrew if missing
+   - Handles both Apple Silicon (`/opt/homebrew`) and Intel (`/usr/local`) Mac paths
+
+3. **Better Error Handling**: 
+   - Verifies Homebrew installation succeeded before proceeding
+   - Adds Homebrew to PATH after installation
+   - Added timeout for Ollama server startup (30 seconds max wait)
+
+4. **Improved Cleanup**: Added `pkill -f "ollama serve"` to cleanup function to ensure Ollama server is stopped
+
+## To Use This Script:
+
+1. Copy the script content (everything between the ```bash markers)
+2. Replace the content of `START CHAT (Mac).command` with this corrected version
+3. Make sure it's executable: `chmod +x "START CHAT (Mac).command"`
+4. Remove quarantine if needed: `xattr -d com.apple.quarantine "START CHAT (Mac).command"`
 

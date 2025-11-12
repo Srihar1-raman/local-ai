@@ -17,13 +17,35 @@ cd /d "%SCRIPT_DIR%"
 echo [1/7] Working directory: %SCRIPT_DIR%
 echo.
 
-REM Add Ollama to PATH using standard Windows location
+REM Add Ollama to PATH using standard Windows locations
+echo [2/7] Checking for Ollama installation...
+set "OLLAMA_FOUND=0"
+
+REM Check standard user installation location
 set "OLLAMA_PATH=%LOCALAPPDATA%\Programs\Ollama"
 if exist "%OLLAMA_PATH%\ollama.exe" (
     set "PATH=%PATH%;%OLLAMA_PATH%"
-    echo [2/7] Ollama found at %OLLAMA_PATH%
-) else (
-    echo [2/7] Checking system PATH for Ollama...
+    set "OLLAMA_FOUND=1"
+    echo    Found at: %OLLAMA_PATH%
+)
+
+REM Check Program Files location (if installed for all users)
+if "%OLLAMA_FOUND%"=="0" (
+    set "OLLAMA_PATH=%ProgramFiles%\Ollama"
+    if exist "%OLLAMA_PATH%\ollama.exe" (
+        set "PATH=%PATH%;%OLLAMA_PATH%"
+        set "OLLAMA_FOUND=1"
+        echo    Found at: %OLLAMA_PATH%
+    )
+)
+
+REM Check if already in system PATH
+if "%OLLAMA_FOUND%"=="0" (
+    where ollama >nul 2>&1
+    if not errorlevel 1 (
+        set "OLLAMA_FOUND=1"
+        echo    Found in system PATH
+    )
 )
 
 echo.
@@ -35,43 +57,50 @@ echo.
 REM Check if Ollama is available
 where ollama >nul 2>&1
 if errorlevel 1 (
-    echo Ollama not found. Downloading installer...
-    echo.
-    
-    REM Download Ollama installer
-    set "OLLAMA_URL=https://ollama.com/download/OllamaSetup.exe"
-    set "OLLAMA_INSTALLER=%TEMP%\OllamaSetup.exe"
-    
-    powershell -Command "Invoke-WebRequest -Uri '%OLLAMA_URL%' -OutFile '%OLLAMA_INSTALLER%'"
-    if errorlevel 1 (
-        echo ERROR: Failed to download Ollama installer!
+    if "%OLLAMA_FOUND%"=="0" (
+        echo Ollama not found. Downloading installer...
         echo.
-        echo Please download manually from: https://ollama.com/download
+        
+        REM Download Ollama installer
+        set "OLLAMA_URL=https://ollama.com/download/OllamaSetup.exe"
+        set "OLLAMA_INSTALLER=%TEMP%\OllamaSetup.exe"
+        
+        powershell -Command "Invoke-WebRequest -Uri ""%OLLAMA_URL%"" -OutFile ""%OLLAMA_INSTALLER%"""
+        if errorlevel 1 (
+            echo ERROR: Failed to download Ollama installer!
+            echo.
+            echo Opening browser to download page...
+            start https://ollama.com/download
+            echo.
+            echo Please download and install Ollama, then run this script again.
+            echo.
+            pause
+            exit /b 1
+        )
+        
+        echo Ollama installer downloaded to: %OLLAMA_INSTALLER%
         echo.
+        echo Please run the installer and then close this window and try again.
+        echo.
+        start "" "%OLLAMA_INSTALLER%"
         pause
         exit /b 1
     )
-    
-    echo Ollama installer downloaded to: %OLLAMA_INSTALLER%
-    echo.
-    echo Please run the installer and then close this window and try again.
-    echo.
-    start "" "%OLLAMA_INSTALLER%"
-    pause
-    exit /b 1
 )
 
-ollama --version >nul 2>&1
-if errorlevel 1 (
-    echo ERROR: Ollama command failed!
-    echo.
-    echo Please ensure Ollama is properly installed from: https://ollama.com/download
-    echo.
-    pause
-    exit /b 1
+REM Verify Ollama is accessible (with timeout to prevent hanging)
+if "%OLLAMA_FOUND%"=="1" (
+    echo    - Ollama: Found (will start server later)
+) else (
+    REM Try a quick version check with timeout
+    echo    Testing Ollama...
+    powershell -Command "$proc = Start-Process -FilePath 'ollama' -ArgumentList '--version' -NoNewWindow -PassThru -Wait -TimeoutSec 3; exit $proc.ExitCode" >nul 2>&1
+    if not errorlevel 1 (
+        echo    - Ollama: OK
+    ) else (
+        echo    - Ollama: Found (version check skipped, continuing...)
+    )
 )
-
-echo    - Ollama: OK
 
 REM Check if Node.js is available
 where node >nul 2>&1
@@ -83,11 +112,15 @@ if errorlevel 1 (
     set "NODE_URL=https://nodejs.org/dist/v20.11.0/node-v20.11.0-x64.msi"
     set "NODE_INSTALLER=%TEMP%\nodejs-installer.msi"
     
-    powershell -Command "Invoke-WebRequest -Uri '%NODE_URL%' -OutFile '%NODE_INSTALLER%'"
+    powershell -Command "Invoke-WebRequest -Uri ""%NODE_URL%"" -OutFile ""%NODE_INSTALLER%"""
     if errorlevel 1 (
         echo ERROR: Failed to download Node.js installer!
         echo.
-        echo Please download manually from: https://nodejs.org/
+        echo Opening browser to download page...
+        start https://nodejs.org/
+        echo.
+        echo Please download and install Node.js, then run this script again.
+        echo Make sure to check "Add to PATH" during installation!
         echo.
         pause
         exit /b 1
@@ -118,75 +151,12 @@ echo    - Node.js: OK
 echo All prerequisites found
 echo.
 
-REM Check if model exists
-echo [4/7] Checking for dolphin-llama3 model...
-echo    (Checking your existing Ollama models...)
-echo.
-
-REM First, try to list models (this might fail if Ollama server isn't running yet)
-ollama list > "%TEMP%\ollama_list.txt" 2>&1
-if errorlevel 1 (
-    echo    Note: Could not check models (Ollama server may not be running yet)
-    echo    We'll start the server and check again...
-    echo.
-) else (
-    REM Check if dolphin-llama3 is in the list
-    findstr /i "dolphin-llama3" "%TEMP%\ollama_list.txt" >nul 2>&1
-    if not errorlevel 1 (
-        echo    Model 'dolphin-llama3' found in your Ollama installation!
-        echo    (Skipping download - using your existing model)
-        echo.
-        goto model_ready
-    )
-    REM Also check for variations like dolphin-llama3:latest, etc.
-    findstr /i "dolphin.*llama" "%TEMP%\ollama_list.txt" >nul 2>&1
-    if not errorlevel 1 (
-        echo    Found dolphin-llama model in your installation!
-        type "%TEMP%\ollama_list.txt"
-        echo.
-        goto model_ready
-    )
-    REM Check for regular llama3 as fallback
-    findstr /i "llama3" "%TEMP%\ollama_list.txt" >nul 2>&1
-    if not errorlevel 1 (
-        echo    Found llama3 model (but not dolphin-llama3). Showing available models:
-        type "%TEMP%\ollama_list.txt"
-        echo.
-        echo    Note: The app uses dolphin-llama3. You may want to run: ollama pull dolphin-llama3
-        echo.
-        goto model_ready
-    )
-)
-
-REM If we get here, model not found - download it
-echo    Model 'dolphin-llama3' not found in your Ollama installation.
-echo    Downloading dolphin-llama3 model...
-echo    (This may take 5-10 minutes on first run)
-echo.
-ollama pull dolphin-llama3
-if errorlevel 1 (
-    echo ERROR: Failed to download model!
-    echo.
-    echo Make sure you have:
-    echo - Internet connection
-    echo - At least 4GB free disk space
-    echo - Ollama properly installed
-    echo.
-    pause
-    exit /b 1
-)
-
-:model_ready
-del "%TEMP%\ollama_list.txt" >nul 2>&1
-echo.
-
 REM Clean up existing Ollama process
-echo [5/7] Cleaning up existing processes...
+echo [4/7] Starting Ollama server...
 taskkill /f /im ollama.exe >nul 2>&1
 timeout /t 2 /nobreak >nul
 
 REM Start Ollama server
-echo [6/7] Starting Ollama server...
 start "Ollama Server" /min ollama serve
 
 REM Wait for Ollama server to start (max 30 seconds)
@@ -211,6 +181,39 @@ if %wait_count% geq 30 (
 goto wait_ollama
 
 :ollama_ready
+echo.
+
+REM Ensure model is installed: verify first, pull only if missing
+echo [5/7] Checking for model 'dolphin-llama3'...
+ollama show dolphin-llama3 >nul 2>&1
+if not errorlevel 1 (
+    echo    Model already installed.
+    goto model_ready
+)
+
+echo    Model not found. Downloading (may take several minutes)...
+set "MAX_RETRIES=5"
+
+for /L %%A in (1,1,%MAX_RETRIES%) do (
+    echo    Pull attempt %%A of %MAX_RETRIES% ...
+    ollama pull dolphin-llama3
+    if not errorlevel 1 (
+        echo    Model ready.
+        goto model_ready
+    )
+    if %%A LSS %MAX_RETRIES% (
+        echo    Pull failed. Retrying in 8s ...
+        timeout /t 8 /nobreak >nul
+    )
+)
+
+echo ERROR: Could not pull 'dolphin-llama3' after %MAX_RETRIES% attempts.
+echo        Check your network/DNS or try later, then run again.
+echo        Manual command: ollama pull dolphin-llama3
+pause
+exit /b 1
+
+:model_ready
 echo.
 
 REM Start chat server

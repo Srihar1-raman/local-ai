@@ -111,6 +111,10 @@
             border: 1px solid transparent;
             cursor: pointer;
             transition: var(--transition);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.5rem;
         }
 
         .history-item:hover {
@@ -121,6 +125,11 @@
         .history-item.active {
             background: var(--color-surface-hover);
             border-color: var(--color-text-primary);
+        }
+
+        .history-item-content {
+            flex: 1;
+            min-width: 0;
         }
 
         .history-item-title {
@@ -138,6 +147,36 @@
             font-size: 0.75rem;
             color: var(--color-text-secondary);
             font-weight: 400;
+        }
+
+        .history-item-delete {
+            opacity: 0;
+            width: 20px;
+            height: 20px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: var(--border-radius);
+            background: transparent;
+            border: none;
+            color: var(--color-text-muted);
+            cursor: pointer;
+            transition: var(--transition);
+            flex-shrink: 0;
+        }
+
+        .history-item:hover .history-item-delete {
+            opacity: 1;
+        }
+
+        .history-item-delete:hover {
+            background: rgba(239, 68, 68, 0.1);
+            color: #ef4444;
+        }
+
+        .history-item-delete svg {
+            width: 14px;
+            height: 14px;
         }
 
         .sidebar-footer {
@@ -646,6 +685,20 @@
                     " onmouseover="this.style.background='var(--color-surface-hover)'" onmouseout="this.style.background='var(--color-surface)'">
                         📥 Export Chats
                     </button>
+                    <div id="storage-path" style="margin-top: 0.5rem; font-size: 0.7rem; color: var(--color-text-muted); word-break: break-all;"></div>
+                    <button id="repair-btn" onclick="repairHistory()" style="
+                        margin-top: 0.5rem;
+                        background: var(--color-surface);
+                        border: 1px solid var(--color-border);
+                        color: var(--color-text-secondary);
+                        padding: 0.4rem 0.8rem;
+                        border-radius: var(--border-radius);
+                        cursor: pointer;
+                        font-size: 0.72rem;
+                        width: 100%;
+                    " onmouseover="this.style.background='var(--color-surface-hover)'" onmouseout="this.style.background='var(--color-surface)'">
+                        🔧 Repair History
+                    </button>
                 </div>
             </div>
 
@@ -777,7 +830,23 @@
                 }, 2000);
             }
             await loadChatHistory();
+            if (Object.keys(allChats).length === 0 && serverHealthy) {
+                // Auto-attempt repair if empty
+                await repairHistory(true);
+                await loadChatHistory();
+            }
+            
+            // Try to load current chat, but if none exists, create a new one
             await loadCurrentChat();
+            
+            // If no current chat is loaded, create and select a new one
+            if (!currentChatId || !allChats[currentChatId]) {
+                await startNewChat();
+            } else {
+                // Ensure the loaded chat is displayed and sidebar is updated
+                loadChat(currentChatId);
+            }
+            
             chatInput.focus();
         };
 
@@ -833,13 +902,25 @@
         // Chat server health check
         async function checkChatServerHealth() {
             try {
-                const response = await fetch(`${CHAT_SERVER_URL}/api/health`, {
-                    method: 'GET',
-                    signal: AbortSignal.timeout(5000) // 5 second timeout
-                });
+                let response;
+                try {
+                    response = await fetch(`${CHAT_SERVER_URL}/api/health`, {
+                        method: 'GET',
+                        signal: AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined
+                    });
+                } catch (e) {
+                    // Fallback timeout polyfill
+                    const controller = new AbortController();
+                    const t = setTimeout(() => controller.abort(), 5000);
+                    response = await fetch(`${CHAT_SERVER_URL}/api/health`, { method: 'GET', signal: controller.signal }).finally(() => clearTimeout(t));
+                }
                 if (response.ok) {
                     const health = await response.json();
                     console.log('Chat server health:', health);
+                    const pathDiv = document.getElementById('storage-path');
+                    if (pathDiv && health.chats_directory) {
+                        pathDiv.textContent = `Storage: ${health.chats_directory}`;
+                    }
                     return true;
                 } else {
                     console.warn('Chat server health check failed:', response.status, response.statusText);
@@ -856,26 +937,65 @@
             }
         }
 
+        async function repairHistory(silent = false) {
+            try {
+                const res = await fetch(`${CHAT_SERVER_URL}/api/rebuild-index`);
+                if (res.ok) {
+                    if (!silent) showSuccess('Chat history repaired.');
+                    return true;
+                } else {
+                    if (!silent) showError('Repair failed. See server logs.');
+                    return false;
+                }
+            } catch (e) {
+                if (!silent) showError('Cannot reach server to repair history.');
+                return false;
+            }
+        }
         // API functions for file storage
         async function loadChatHistory() {
             try {
                 const response = await fetch(`${CHAT_SERVER_URL}/api/chats`);
                 if (response.ok) {
-                    allChats = await response.json();
-                    // Ensure all chats have messages array
-                    for (const chatId in allChats) {
-                        if (!allChats[chatId].messages) {
-                            allChats[chatId].messages = [];
+                    const loadedChats = await response.json();
+                    // Merge with existing chats to prevent data loss
+                    // Note: loadedChats from index only contains metadata (title, messageCount, etc.), not full messages
+                    for (const chatId in loadedChats) {
+                        // If we have this chat in memory with full messages, preserve them
+                        if (allChats[chatId] && Array.isArray(allChats[chatId].messages) && allChats[chatId].messages.length > 0) {
+                            // Keep existing full chat data but update metadata
+                            allChats[chatId] = {
+                                ...allChats[chatId],
+                                ...loadedChats[chatId],
+                                messages: allChats[chatId].messages // Preserve full messages
+                            };
+                        } else {
+                            // This is index data (metadata only), don't set messages array yet
+                            // We'll load full data when user clicks on the chat
+                            allChats[chatId] = loadedChats[chatId];
+                            // Don't set messages to [] if messageCount > 0, as that would prevent loading
+                            // Only set empty array if it's truly a new/empty chat
+                            if (!allChats[chatId].messages && (!allChats[chatId].messageCount || allChats[chatId].messageCount === 0)) {
+                                allChats[chatId].messages = [];
+                            }
                         }
                     }
                     updateHistoryUI();
                 } else {
                     console.error('Failed to load chat history');
-                    allChats = {};
+                    // Don't clear allChats if we have data in memory
+                    if (Object.keys(allChats).length === 0) {
+                        allChats = {};
+                    }
+                    updateHistoryUI();
                 }
             } catch (error) {
                 console.error('Error loading chat history:', error);
-                allChats = {};
+                // Don't clear allChats if we have data in memory
+                if (Object.keys(allChats).length === 0) {
+                    allChats = {};
+                }
+                updateHistoryUI();
             }
         }
 
@@ -1011,35 +1131,104 @@
             };
             allChats[currentChatId] = newChat;
             
+            // Save the new chat first
             await saveChat(currentChatId, newChat);
             await saveCurrentChat(currentChatId);
-            loadChat(currentChatId);
+            
+            // Reload history to ensure sidebar is up to date
             await loadChatHistory();
+            
+            // Load and display the new chat (this also updates the sidebar)
+            loadChat(currentChatId);
+        }
+
+        async function deleteChat(chatId) {
+            // Confirm deletion
+            if (!confirm(`Are you sure you want to delete "${allChats[chatId]?.title || 'this chat'}"? This action cannot be undone.`)) {
+                return;
+            }
+            
+            try {
+                const response = await fetch(`${CHAT_SERVER_URL}/api/chats/${chatId}`, {
+                    method: 'DELETE',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    }
+                });
+                
+                if (response.ok) {
+                    // Remove from memory
+                    delete allChats[chatId];
+                    
+                    // If this was the current chat, create a new one
+                    if (chatId === currentChatId) {
+                        await startNewChat();
+                    } else {
+                        // Just reload history to update sidebar
+                        await loadChatHistory();
+                    }
+                    
+                    showSuccess('Chat deleted successfully');
+                } else {
+                    const errorData = await response.json().catch(() => ({}));
+                    throw new Error(errorData.error || `Failed to delete chat: ${response.statusText}`);
+                }
+            } catch (error) {
+                console.error('Error deleting chat:', error);
+                showError(`Failed to delete chat: ${error.message}`);
+            }
         }
 
         async function loadChat(chatId) {
             currentChatId = chatId;
             let chat = allChats[chatId];
             
-            // If chat doesn't exist in memory, try to load it from server
-            if (!chat) {
+            // Check if we need to load full chat data from server
+            // The index only has metadata (messageCount), not the actual messages array
+            // We need to load if:
+            // 1. Chat doesn't exist in memory
+            // 2. Chat exists but doesn't have messages array
+            // 3. Chat has messageCount > 0 but messages array is empty (only metadata loaded)
+            const needsFullLoad = !chat || 
+                                  !Array.isArray(chat.messages) || 
+                                  (chat.messageCount > 0 && (!chat.messages || chat.messages.length === 0));
+            
+            if (needsFullLoad) {
                 try {
+                    console.log(`Loading full chat data for: ${chatId}`);
                     const response = await fetch(`${CHAT_SERVER_URL}/api/chats/${chatId}`);
                     if (response.ok) {
                         chat = await response.json();
+                        // Ensure messages array exists
+                        if (!Array.isArray(chat.messages)) {
+                            chat.messages = [];
+                        }
                         allChats[chatId] = chat;
+                        console.log(`Loaded chat with ${chat.messages.length} messages`);
                     } else {
-                        console.warn('Chat not found, creating new one');
+                        console.warn('Chat not found on server:', chatId);
+                        // If chat was in index but file is missing, create a new one
+                        if (allChats[chatId]) {
+                            delete allChats[chatId];
+                        }
                         return;
                     }
                 } catch (error) {
-                    console.error('Error loading chat:', error);
-                    return;
+                    console.error('Error loading chat from server:', error);
+                    // If we have partial data, use it; otherwise return
+                    if (!chat) {
+                        console.error('No chat data available, cannot load');
+                        return;
+                    }
+                    // Ensure messages array exists even if fetch failed
+                    if (!Array.isArray(chat.messages)) {
+                        chat.messages = [];
+                    }
                 }
             }
             
             // Ensure messages array exists
-            if (!chat.messages) {
+            if (!Array.isArray(chat.messages)) {
                 chat.messages = [];
             }
 
@@ -1052,14 +1241,16 @@
             // Load messages
             if (chat.messages.length === 0) {
                 emptyState.style.display = 'flex';
+                console.log('Chat has no messages, showing empty state');
             } else {
                 emptyState.style.display = 'none';
+                console.log(`Displaying ${chat.messages.length} messages`);
                 chat.messages.forEach(message => {
                     addMessage(message.role, message.content, message.timestamp);
                 });
             }
 
-            // Update history UI
+            // Update history UI to reflect active chat
             updateHistoryUI();
             await saveCurrentChat(currentChatId);
         }
@@ -1091,23 +1282,66 @@
         function updateHistoryUI() {
             historyList.innerHTML = '';
             
-            const sortedChats = Object.values(allChats).sort((a, b) => 
+            // Filter out unused chats (chats with no messages)
+            // A chat is considered unused if:
+            // 1. It has no messages array, OR
+            // 2. messages array is empty, OR
+            // 3. messageCount is 0 or undefined (from index metadata)
+            // Exception: Always show the current chat even if empty, so user knows which chat is active
+            const usedChats = Object.values(allChats).filter(chat => {
+                // Always show the current chat
+                if (chat.id === currentChatId) {
+                    return true;
+                }
+                // For other chats, check if they have messages
+                // If we have full message data, check messages array
+                if (Array.isArray(chat.messages)) {
+                    return chat.messages.length > 0;
+                }
+                // If we only have metadata, check messageCount
+                if (chat.messageCount !== undefined) {
+                    return chat.messageCount > 0;
+                }
+                // If neither exists, it's unused
+                return false;
+            });
+            
+            // Sort by most recently updated
+            const sortedChats = usedChats.sort((a, b) => 
                 new Date(b.updatedAt) - new Date(a.updatedAt)
             );
 
             sortedChats.forEach(chat => {
                 const historyItem = document.createElement('div');
                 historyItem.className = `history-item ${chat.id === currentChatId ? 'active' : ''}`;
-                historyItem.onclick = () => loadChat(chat.id);
+                
+                const historyItemContent = document.createElement('div');
+                historyItemContent.className = 'history-item-content';
+                historyItemContent.onclick = () => loadChat(chat.id);
                 
                 const date = new Date(chat.updatedAt);
                 const timeStr = date.toLocaleDateString() + ' ' + date.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
                 
-                historyItem.innerHTML = `
+                historyItemContent.innerHTML = `
                     <div class="history-item-title">${chat.title}</div>
                     <div class="history-item-time">${timeStr}</div>
                 `;
                 
+                const deleteButton = document.createElement('button');
+                deleteButton.className = 'history-item-delete';
+                deleteButton.title = 'Delete chat';
+                deleteButton.onclick = (e) => {
+                    e.stopPropagation();
+                    deleteChat(chat.id);
+                };
+                deleteButton.innerHTML = `
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <path d="M3 6H5H21M8 6V4C8 3.46957 8.21071 2.96086 8.58579 2.58579C8.96086 2.21071 9.46957 2 10 2H14C14.5304 2 15.0391 2.21071 15.4142 2.58579C15.7893 2.96086 16 3.46957 16 4V6M19 6V20C19 20.5304 18.7893 21.0391 18.4142 21.4142C18.0391 21.7893 17.5304 22 17 22H7C6.46957 22 5.96086 21.7893 5.58579 21.4142C5.21071 21.0391 5 20.5304 5 20V6H19Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                `;
+                
+                historyItem.appendChild(historyItemContent);
+                historyItem.appendChild(deleteButton);
                 historyList.appendChild(historyItem);
             });
         }
