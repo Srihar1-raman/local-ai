@@ -13,42 +13,17 @@ const path = require('path');
 const { URL } = require('url');
 
 const PORT = 3000;
-// Use E drive path for chat storage
-// On Windows, we need to properly construct the path with backslashes
-const E_DRIVE_PATH = process.platform === 'win32' 
-    ? path.join('E:\\', 'preojsemmain', 'projsem main', 'init chat')
-    : path.join('E:', 'preojsemmain', 'projsem main', 'init chat');
-const FALLBACK_DIR = path.join(__dirname, 'chats');
-let CHATS_DIR = E_DRIVE_PATH;
+// Use local chats directory for portability across all platforms
+const CHATS_DIR = path.join(__dirname, 'chats');
 
-// Get index file path (will be updated when CHATS_DIR is determined)
+// Get index file path
 function getIndexFile() {
     return path.join(CHATS_DIR, 'index.json');
-}
-
-// Check if E drive exists and is accessible
-async function checkEDriveAccess() {
-    try {
-        // Try to access E drive root
-        await fsPromises.access('E:\\', fs.constants.F_OK);
-        return true;
-    } catch (error) {
-        return false;
-    }
 }
 
 // Ensure chats directory exists
 async function ensureChatsDir() {
     try {
-        // First, try to use E drive if on Windows
-        if (process.platform === 'win32') {
-            const eDriveAvailable = await checkEDriveAccess();
-            if (!eDriveAvailable) {
-                console.warn('E drive not accessible, using fallback directory:', FALLBACK_DIR);
-                CHATS_DIR = FALLBACK_DIR;
-            }
-        }
-        
         // Create directory structure
         await fsPromises.mkdir(CHATS_DIR, { recursive: true });
         await fsPromises.mkdir(path.join(CHATS_DIR, 'backups'), { recursive: true });
@@ -64,21 +39,7 @@ async function ensureChatsDir() {
         
         console.log('Chats directory ready:', CHATS_DIR);
     } catch (error) {
-        console.error('Error creating chats directory:', error);
-        // Try fallback if E drive failed
-        if (CHATS_DIR === E_DRIVE_PATH && process.platform === 'win32') {
-            console.warn('Attempting to use fallback directory...');
-            CHATS_DIR = FALLBACK_DIR;
-            try {
-                await fsPromises.mkdir(CHATS_DIR, { recursive: true });
-                await fsPromises.mkdir(path.join(CHATS_DIR, 'backups'), { recursive: true });
-                console.log('Using fallback directory:', CHATS_DIR);
-            } catch (fallbackError) {
-                throw new Error(`Cannot create chats directory. E drive error: ${error.message}. Fallback error: ${fallbackError.message}. Check permissions.`);
-            }
-        } else {
-            throw new Error(`Cannot create chats directory: ${error.message}. Check permissions.`);
-        }
+        throw new Error(`Cannot create chats directory: ${error.message}. Check permissions.`);
     }
 }
 

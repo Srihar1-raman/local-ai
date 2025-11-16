@@ -1397,6 +1397,31 @@
             return text.replace(/\n/g, '<br>');
         }
 
+        // Conversation context functions
+        function buildConversationPrompt(messages) {
+            // Build a proper conversation prompt with full context
+            if (!messages || !Array.isArray(messages) || messages.length === 0) {
+                return 'Assistant: ';
+            }
+            
+            let prompt = '';
+            
+            for (const message of messages) {
+                if (!message || !message.role || !message.content) continue;
+                
+                if (message.role === 'user') {
+                    prompt += `Human: ${message.content}\n\n`;
+                } else if (message.role === 'assistant') {
+                    prompt += `Assistant: ${message.content}\n\n`;
+                }
+            }
+            
+            // End with Assistant: to prompt the AI to respond
+            prompt += 'Assistant: ';
+            
+            return prompt;
+        }
+
         async function sendMessage(text = null) {
             const message = text || chatInput.value.trim();
             if (!message || isLoading) return;
@@ -1408,9 +1433,9 @@
             addMessage('user', message, timestamp);
             chat.messages.push({ role: 'user', content: message, timestamp });
             
-            // Update chat title if it's the first message
+            // Update chat title if it's the first message (non-blocking)
             if (chat.messages.length === 1) {
-                updateChatTitle(currentChatId, message);
+                updateChatTitle(currentChatId, message).catch(err => console.error('Title update failed:', err));
             }
 
             // Clear input
@@ -1471,7 +1496,7 @@
                     },
                     body: JSON.stringify({
                         model: 'dolphin-llama3',
-                        prompt: message,
+                        prompt: buildConversationPrompt(chat.messages),
                         stream: true
                     })
                 });
@@ -1572,8 +1597,9 @@
                 chat.messages.push({ role: 'assistant', content: fullResponse, timestamp: aiTimestamp });
                 chat.updatedAt = aiTimestamp;
 
-                await saveChat(currentChatId, chat);
-                await loadChatHistory();
+                // Save chat in background (non-blocking)
+                saveChat(currentChatId, chat).catch(err => console.error('Failed to save chat:', err));
+                loadChatHistory().catch(err => console.error('Failed to reload history:', err));
 
             } catch (error) {
                 console.error('Full error object:', error);

@@ -23,9 +23,12 @@ A fully local, privacy-focused AI chat interface powered by Ollama and Llama 3. 
 Double-click `START CHAT (Windows).bat`
 
 ### macOS
+**First-time setup (one-time only):**
 ```bash
-chmod +x "START CHAT (Mac).command"
+chmod +x "START CHAT (Mac).command" && xattr -d com.apple.quarantine "START CHAT (Mac).command" 2>/dev/null || true
 ```
+*(Note: If you see "No such xattr" error, it's harmless - the file wasn't quarantined)*
+
 Then double-click `START CHAT (Mac).command` or run:
 ```bash
 ./"START CHAT (Mac).command"
